@@ -60,17 +60,17 @@ button{font:inherit;color:inherit;border:0;border-radius:18px;cursor:pointer;-we
 <!-- phone controller -->
 <div id="ctl" hidden>
   <div id="ctlStatus">Connecting…</div>
-  <button id="recenter">Re-center</button>
+  <div style="display:flex;gap:12px"><button id="recenter" style="flex:2">Re-center</button><button id="menuBtn" style="flex:1;background:#2a2f5c;padding:18px;font-size:20px;font-weight:700">Menu</button></div>
   <button id="fire">FIRE</button>
 </div>
 
 <!-- phone test mode -->
-<div id="testBar" hidden><button id="testRecenter">Re-center</button></div>
+<div id="testBar" hidden><button id="testRecenter">Re-center</button><button id="testMenu">Menu</button></div>
 
 <!-- shared start screen for phone modes (iPhone needs a tap to allow motion) -->
 <div id="startOv" hidden>
   <h1>Ready to aim?</h1>
-  <p>Hold your phone on its side like a pistol: top edge pointing at the screen, screen facing your thumb. Tap Start, then point at the middle of the screen for the 3-second countdown. Tap with your thumb to fire.</p>
+  <p>Hold your phone on its side like a pistol: top edge pointing at the screen, screen facing your thumb. Tap Start, then point at the middle of the screen for the 3-second countdown. Tap with your thumb to fire. When you run out, point past the edge of the screen and tap to reload.</p>
   <button id="startBtn">Start</button>
   <div id="startMsg"></div>
 </div>
@@ -89,6 +89,12 @@ const LEVELS=[
   {id:'clay',name:'Clay shoot',info:'Targets fly up and fall. Aim ahead of them.'},
   {id:'friends',name:"Don't hit the friends",info:'Red scores. Blue costs 2 points.'},
   {id:'time',name:'Time attack',info:'Small, quick targets. Beat your best.'}];
+const GUNS={
+  pistol: {name:'Pistol',max:8,reload:.8,kick:.025,tol:1.15,spread:0,pts:1},
+  shotgun:{name:'Shotgun',max:2,reload:1.6,kick:.08,tol:1.15,spread:80,pts:1},
+  mg:     {name:'Machine gun',max:30,reload:1.8,kick:.01,shake:.018,tol:1.15,spread:0,pts:1,auto:true},
+  sniper: {name:'Sniper',max:1,reload:1.2,kick:.06,tol:1,spread:0,pts:2,small:true}};
+const GUN_ORDER=['pistol','shotgun','mg','sniper'];
 function Game(canvas){
   const ctx=canvas.getContext('2d');let W=0,H=0;
   const players=new Map();
@@ -98,9 +104,14 @@ function Game(canvas){
   addEventListener('resize',resize);canvas.hidden=false;resize();
   const topScore=()=>{let s=0;for(const p of players.values())s=Math.max(s,p.score);return s};
   function menuTarget(x,y,label,act,r=44){return{x,y,vx:0,vy:0,g:0,r,life:1e9,age:1,kind:'menu',label,act}}
-  function showMenu(){state='menu';level=null;targets=LEVELS.map((L,i)=>menuTarget(.14+i*.18,.55,L.name,()=>startLevel(L)));msg='Shoot a target to pick a level'}
+  const firstGun=()=>{for(const p of players.values())return p.gun;return 'pistol'};
+  function setGun(p,k){p.gun=k;p.ammo=GUNS[k].max;p.reload=0}
+  function showMenu(){state='menu';level=null;
+    targets=LEVELS.map((L,i)=>menuTarget(.14+i*.18,.5,L.name,()=>startLevel(L)));
+    GUN_ORDER.forEach((k,i)=>targets.push(menuTarget(.2+i*.2,.8,(firstGun()===k?'\u2713 ':'')+GUNS[k].name,id=>{const p=players.get(id);if(p){setGun(p,k);g.onState&&g.onState(id,stateOf(p))}showMenu()},30)));
+    msg='Pick a gun (bottom row), then shoot a level'}
   function startLevel(L){level=L;state='play';targets=[];pops=[];spawnIn=.4;row=0;timeLeft=L.id==='practice'?Infinity:60;
-    for(const p of players.values())p.score=0;msg=L.info;
+    for(const p of players.values()){p.score=0;p.ammo=GUNS[p.gun].max;p.reload=0}msg=L.info;
     if(L.id==='practice')targets.push(menuTarget(.06,.2,'Menu',showMenu,26))}
   function endLevel(){state='done';lastScore=topScore();
     if(level.id==='time'&&lastScore>best){best=lastScore;localStorage.setItem('ppshoot-best',best);msg='New best: '+best+'!'}else msg="Time's up! Score: "+lastScore;
@@ -115,19 +126,29 @@ function Game(canvas){
       targets.push({x:left?.05:.95,y:1.02,vx:(left?1:-1)*(.2+R()*.25),vy:-(1.05+R()*.25),g:.9,r:22+R()*8,life:6,age:0,kind:'good'})}}
   const spawnGap={practice:[.6,.8],friends:[.45,.6],time:[.3,.35],gallery:[.7,.5],clay:[1,.9]};
   const g={onScore:null,
-    addPlayer(id,color){const p={x:.5,y:.5,sx:.5,sy:.5,color,score:0};players.set(id,p);return p},
+    addPlayer(id,color){const p={x:.5,y:.5,sx:.5,sy:.5,color,score:0,gun:'pistol',ammo:8,reload:0,ky:0,shake:0,off:false};players.set(id,p);if(state==='menu')showMenu();return p},
+    state(id){const p=players.get(id);return p?stateOf(p):null},
     removePlayer(id){players.delete(id)},
-    aim(id,x,y){const p=players.get(id);if(p){p.x=x;p.y=y}},
-    fire(id){const p=players.get(id);if(!p)return false;const px=p.sx*W,py=p.sy*H;
-      for(let i=targets.length-1;i>=0;i--){const t=targets[i];
-        if(Math.hypot(t.x*W-px,t.y*H-py)<=t.r*sc()*1.15){
-          if(t.kind==='menu'){pops.push({x:t.x,y:t.y,a:1,c:'#3ddc97'});t.act();return true}
-          targets.splice(i,1);
-          if(t.kind==='bad'){p.score-=2;pops.push({x:t.x,y:t.y,a:1,c:'#4f8cff'});g.onScore&&g.onScore(id,p.score);return false}
-          p.score++;pops.push({x:t.x,y:t.y,a:1,c:'#3ddc97'});g.onScore&&g.onScore(id,p.score);return true}}
-      pops.push({x:p.sx,y:p.sy,a:.6,c:'#9096c2'});return false},
+    aim(id,x,y,off){const p=players.get(id);if(p){p.x=x;p.y=y;p.off=!!off}},
+    fire(id){const p=players.get(id);if(!p)return null;const G=GUNS[p.gun];
+      const px=p.sx*W,py=(p.sy+p.ky)*H,res=r=>Object.assign(stateOf(p),{r});
+      for(const t of targets)if(t.kind==='menu'&&Math.hypot(t.x*W-px,t.y*H-py)<=t.r*sc()*1.15){pops.push({x:t.x,y:t.y,a:1,c:'#3ddc97'});t.act(id);return res('menu')}
+      if(p.off){if(p.reload<=0&&p.ammo<G.max)p.reload=G.reload;return res('reload')}
+      if(p.reload>0)return res('reloading');
+      if(p.ammo<=0)return res('empty');
+      p.ammo--;p.ky-=G.kick;if(G.shake)p.shake=G.shake;
+      const reach=G.spread*sc();let hit=0,bad=0;
+      for(let i=targets.length-1;i>=0;i--){const t=targets[i];if(t.kind==='menu')continue;
+        if(Math.hypot(t.x*W-px,t.y*H-py)<=t.r*sc()*G.tol+reach){targets.splice(i,1);
+          if(t.kind==='bad'){p.score-=2;bad++;pops.push({x:t.x,y:t.y,a:1,c:'#4f8cff'})}
+          else{p.score+=G.pts;hit++;pops.push({x:t.x,y:t.y,a:1,c:'#3ddc97'})}
+          if(!G.spread)break}}
+      if(G.spread)pops.push({x:p.sx,y:p.sy+p.ky+G.kick,a:.8,c:'#f4f1ea',big:reach});
+      else if(!hit&&!bad)pops.push({x:p.sx,y:p.sy+p.ky+G.kick,a:.6,c:'#9096c2'});
+      return res(hit?'hit':'miss')},
     menu:showMenu};
-  function crosshair(x,y,c){ctx.strokeStyle=c;ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,18,0,7);ctx.moveTo(x-30,y);ctx.lineTo(x-8,y);ctx.moveTo(x+8,y);ctx.lineTo(x+30,y);ctx.moveTo(x,y-30);ctx.lineTo(x,y-8);ctx.moveTo(x,y+8);ctx.lineTo(x,y+30);ctx.stroke();ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,3,0,7);ctx.fill()}
+  function stateOf(p){const G=GUNS[p.gun];return{gun:G.name,ammo:p.ammo,max:G.max,auto:!!G.auto,reloading:p.reload>0}}
+  function crosshair(x,y,c,k=1){ctx.strokeStyle=c;ctx.lineWidth=k<1?2:3;ctx.beginPath();ctx.arc(x,y,18*k,0,7);ctx.moveTo(x-30*k,y);ctx.lineTo(x-8*k,y);ctx.moveTo(x+8*k,y);ctx.lineTo(x+30*k,y);ctx.moveTo(x,y-30*k);ctx.lineTo(x,y-8*k);ctx.moveTo(x,y+8*k);ctx.lineTo(x,y+30*k);ctx.stroke();ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,3,0,7);ctx.fill()}
   function text(t,x,y,size,c='#f4f1ea',align='center'){ctx.fillStyle=c;ctx.font='700 '+size+'px system-ui,-apple-system,"Segoe UI",sans-serif';ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y)}
   function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
     if(state==='play'&&players.size){spawnIn-=dt;const [a,b]=spawnGap[level.id];
@@ -143,14 +164,24 @@ function Game(canvas){
       ctx.globalAlpha=fade;[[main,1],['#f4f1ea',.66],[main,.33]].forEach(([c,k])=>{ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r*k,0,7);ctx.fill()});ctx.globalAlpha=1;
       if(t.label)text(t.label,x,y+r+20*sc()+6,Math.max(13,17*sc()))}
     pops=pops.filter(p=>(p.a-=dt*2)>0);
-    for(const p of pops){ctx.globalAlpha=p.a;ctx.strokeStyle=p.c;ctx.lineWidth=4;ctx.beginPath();ctx.arc(p.x*W,p.y*H,(1.6-p.a)*60*sc(),0,7);ctx.stroke()}ctx.globalAlpha=1;
+    for(const p of pops){ctx.globalAlpha=p.a;ctx.strokeStyle=p.c;ctx.lineWidth=4;ctx.beginPath();ctx.arc(p.x*W,p.y*H,p.big?p.big*(1.4-p.a*.4):(1.6-p.a)*60*sc(),0,7);ctx.stroke()}ctx.globalAlpha=1;
     const big=Math.max(20,30*sc());
     if(state==='menu'){text('Phone Pointer Shooter',W/2,H*.22,Math.max(28,46*sc()));text(msg,W/2,H*.3,Math.max(16,22*sc()),'#9096c2');if(best)text('Time attack best: '+best,W/2,H*.85,Math.max(14,18*sc()),'#9096c2')}
     else if(state==='play'){text('Score: '+topScore(),16,30,big,'#f4f1ea','left');if(timeLeft!==Infinity)text(Math.ceil(timeLeft)+'s',W/2,30,big,timeLeft<10?'#ff4f5e':'#f4f1ea');
       {const a=Math.max(0,1-(level.id==='practice'?0:(60-timeLeft)-3));if(a>0){ctx.globalAlpha=Math.min(1,a);text(level.name,W/2,H*.12,Math.max(22,32*sc()));text(msg,W/2,H*.12+big,Math.max(15,19*sc()),'#9096c2');ctx.globalAlpha=1}}}
     else if(state==='done'){text(level.name,W/2,H*.25,Math.max(24,34*sc()),'#9096c2');text(msg,W/2,H*.36,Math.max(30,48*sc()))}
-    for(const p of players.values()){p.sx+=(p.x-p.sx)*.6;p.sy+=(p.y-p.sy)*.6;crosshair(p.sx*W,p.sy*H,p.color)}
+    for(const [id,p] of players){const G=GUNS[p.gun];
+      if(p.reload>0){p.reload-=dt;if(p.reload<=0){p.reload=0;p.ammo=G.max;g.onState&&g.onState(id,stateOf(p))}}
+      p.ky*=Math.exp(-dt*10);p.shake*=Math.exp(-dt*6);
+      p.sx+=(p.x-p.sx)*.6;p.sy+=(p.y-p.sy)*.6;
+      const j=p.shake*Math.min(W,H),cx=p.sx*W+(Math.random()-.5)*j,cy=(p.sy+p.ky)*H+(Math.random()-.5)*j;
+      ctx.globalAlpha=p.off?.45:1;crosshair(cx,cy,p.color,G.small?.55:1);ctx.globalAlpha=1;
+      if(p.off)text(p.reload>0?'Reloading…':'Fire to reload',cx,cy+44,15,p.color)}
+    if(state==='play'){const p=players.values().next().value;if(p){const G=GUNS[p.gun],y=30+Math.max(20,30*sc())+8;
+      const t=p.reload>0?'Reloading…':p.ammo===0?'Empty! Aim off screen and fire to reload':G.name+'  '+p.ammo+'/'+G.max;
+      text(t,16,y,Math.max(15,19*sc()),p.ammo===0&&!(p.reload>0)?'#ff4f5e':'#9096c2','left')}}
     requestAnimationFrame(frame)}
+  addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='m'||e.key==='M')showMenu()});
   showMenu();requestAnimationFrame(frame);
   return g;
 }
@@ -160,7 +191,7 @@ function Pointer(onAim){
   // Works however the phone is rolled (pistol grip on its side, or flat like a remote):
   // we track where the phone's TOP EDGE points, using the full orientation.
   const RANGE_X=50,RANGE_Y=32; // degrees of turn to cross the whole screen
-  const D=Math.PI/180;
+  const D=Math.PI/180,OFF=.35;
   let h0=null,p0=0,last=null;
   function dir(e){const a=e.alpha*D,b=e.beta*D;
     const vx=-Math.sin(a)*Math.cos(b),vy=Math.cos(a)*Math.cos(b),vz=Math.sin(b);
@@ -169,10 +200,13 @@ function Pointer(onAim){
     if(h0===null){h0=last.h;p0=last.p}
     // Soft edges: turning past an edge drags the center along, so coming back
     // lines up again without pressing Re-center (this also cancels slow drift).
-    let x=(((last.h-h0+540)%360)-180)/RANGE_X,y=(last.p-p0)/RANGE_Y;
-    if(x>.5){h0+=(x-.5)*RANGE_X;x=.5}else if(x<-.5){h0+=(x+.5)*RANGE_X;x=-.5}
-    if(y>.5){p0+=(y-.5)*RANGE_Y;y=.5}else if(y<-.5){p0+=(y+.5)*RANGE_Y;y=-.5}
-    onAim(.5+x,.5-y)}
+    let x=(((last.h-h0+540)%360)-180)/RANGE_X,y=(last.p-p0)/RANGE_Y;const E=.5+OFF;
+    // Past the edge = off screen (for reloading). Far past it drags the center along,
+    // so you can still pull the aim back into line if it drifts.
+    if(x>E){h0+=(x-E)*RANGE_X;x=E}else if(x<-E){h0+=(x+E)*RANGE_X;x=-E}
+    if(y>E){p0+=(y-E)*RANGE_Y;y=E}else if(y<-E){p0+=(y+E)*RANGE_Y;y=-E}
+    const off=Math.abs(x)>.54||Math.abs(y)>.54,c=v=>Math.max(-.5,Math.min(.5,v));
+    onAim(.5+c(x),.5-c(y),off)}
   return{
     countdown(say,done){let n=3;(function tick(){if(n>0){say('Point at the middle of the screen… '+n);n--;setTimeout(tick,1000)}else{if(last){h0=last.h;p0=last.p;onAim(.5,.5)}done&&done()}})()},
     async start(){if(!('DeviceOrientationEvent' in window))throw new Error('This browser has no motion sensors.');
@@ -201,11 +235,12 @@ function screenMode(){
   peer.on('disconnected',()=>peer.reconnect());
   peer.on('error',e=>setStatus('Connection problem: '+e.type));
   let active=null; // stage 1: one player. Stage 2 will allow more.
+  game.onState=(id,st)=>{if(active&&active.peer===id&&active.open)active.send(Object.assign({t:'state'},st))};
   peer.on('connection',conn=>{
     if(active){conn.on('open',()=>{conn.send({t:'full'});setTimeout(()=>conn.close(),500)});return}
     active=conn;
-    conn.on('open',()=>{game.addPlayer(conn.peer,'#3ddc97');$('join').classList.add('small');setStatus('Player 1 connected')});
-    conn.on('data',d=>{if(d.t==='aim')game.aim(conn.peer,d.x,d.y);else if(d.t==='fire')conn.send({t:game.fire(conn.peer)?'hit':'miss'})});
+    conn.on('open',()=>{game.addPlayer(conn.peer,'#3ddc97');conn.send(Object.assign({t:'state'},game.state(conn.peer)));$('join').classList.add('small');setStatus('Player 1 connected')});
+    conn.on('data',d=>{if(d.t==='menu')game.menu();else if(d.t==='aim')game.aim(conn.peer,d.x,d.y,d.off);else if(d.t==='fire'){const r=game.fire(conn.peer);if(r)conn.send(Object.assign({t:'state'},r))}});
     conn.on('close',()=>{game.removePlayer(conn.peer);active=null;$('join').classList.remove('small');setStatus('Phone disconnected. Scan again to rejoin.')});
   });
 }
@@ -215,26 +250,32 @@ function controllerMode(code){
   $('ctl').hidden=false;
   const st=t=>{$('ctlStatus').textContent=t};
   let conn=null,pending=null;
-  const ptr=Pointer((x,y)=>{pending={x,y}});
-  (function pump(){if(pending&&conn&&conn.open){conn.send({t:'aim',x:Math.round(pending.x*1e4)/1e4,y:Math.round(pending.y*1e4)/1e4});pending=null}requestAnimationFrame(pump)})();
+  const ptr=Pointer((x,y,off)=>{pending={x,y,off}});let auto=false,holdT=null;
+  (function pump(){if(pending&&conn&&conn.open){conn.send({t:'aim',x:Math.round(pending.x*1e4)/1e4,y:Math.round(pending.y*1e4)/1e4,off:!!pending.off});pending=null}requestAnimationFrame(pump)})();
   function connect(){st('Connecting…');const peer=new Peer();
     peer.on('open',()=>{conn=peer.connect(PREFIX+code);
-      conn.on('open',()=>ptr.countdown(st,()=>st('Aim and fire! If it drifts, point past the edge or tap Re-center.')));
-      conn.on('data',d=>{if(d.t==='hit'){$('fire').classList.add('hit');setTimeout(()=>$('fire').classList.remove('hit'),180)}if(d.t==='full')st('This game already has a player.')});
+      conn.on('open',()=>ptr.countdown(st,()=>st('Aim and fire! To reload, point past the edge of the screen and tap.')));
+      conn.on('data',d=>{if(d.t==='state'){auto=d.auto;$('fire').textContent=d.reloading?'RELOADING…':d.ammo===0?'RELOAD':'FIRE '+d.ammo+'/'+d.max;$('fire').style.fontSize=d.ammo===0||d.reloading?'34px':'';if(d.r==='empty'||d.r==='reload')st('Empty? Point past the edge of the screen and tap to reload.');if(d.r==='hit'){$('fire').classList.add('hit');setTimeout(()=>$('fire').classList.remove('hit'),180)}}if(d.t==='full')st('This game already has a player.')});
       conn.on('close',()=>st('Disconnected. Scan the code again to rejoin.'))});
     peer.on('error',e=>st(e.type==='peer-unavailable'?'Game not found. Reload the screen page and scan the new code.':'Connection problem: '+e.type))}
   startScreen(async()=>{await ptr.start();connect();setTimeout(()=>{if(!ptr.hasData())st('No motion data. Use Safari or Chrome on the phone, over the https link.')},1500)});
-  $('fire').addEventListener('pointerdown',e=>{e.preventDefault();if(conn&&conn.open)conn.send({t:'fire'})});
+  const shoot=()=>{if(conn&&conn.open)conn.send({t:'fire'})},stop=()=>{clearInterval(holdT);holdT=null};
+  $('fire').addEventListener('pointerdown',e=>{e.preventDefault();shoot();stop();if(auto)holdT=setInterval(shoot,100)});
+  ['pointerup','pointercancel','pointerleave'].forEach(n=>$('fire').addEventListener(n,stop));
   $('recenter').onclick=()=>ptr.recenter();
+  $('menuBtn').onclick=()=>{if(conn&&conn.open)conn.send({t:'menu'})};
 }
 
 // ---------- Mode 3: phone-only test ----------
 function testMode(){
   const game=Game($('cv'));game.addPlayer('me','#3ddc97');$('testBar').hidden=false;
-  const ptr=Pointer((x,y)=>game.aim('me',x,y));
+  const ptr=Pointer((x,y,off)=>game.aim('me',x,y,off));let tHold=null;
   startScreen(async()=>{await ptr.start();ptr.countdown(setStatus,()=>setStatus('Tap anywhere to shoot'));setTimeout(()=>{if(!ptr.hasData())setStatus('No motion data on this device.')},1500)});
-  $('cv').addEventListener('pointerdown',()=>game.fire('me'));
+  const tStop=()=>{clearInterval(tHold);tHold=null};
+  $('cv').addEventListener('pointerdown',()=>{const r=game.fire('me');tStop();if(r&&r.auto)tHold=setInterval(()=>game.fire('me'),100)});
+  ['pointerup','pointercancel','pointerleave'].forEach(n=>$('cv').addEventListener(n,tStop));
   $('testRecenter').onclick=()=>ptr.recenter();
+  $('testMenu').onclick=e=>{e.stopPropagation();game.menu()};
 }
 
 if(q.has('test'))testMode();
